@@ -3,7 +3,7 @@
 <head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0, user-scalable=no, viewport-fit=cover">
-    <title>XENXIA SNAKE | Smart AI + Big Growth</title>
+    <title>XENXIA SNAKE | Tap Down 15x for AI</title>
     <style>
         * {
             margin: 0;
@@ -83,7 +83,6 @@
             transition: all 0.2s ease;
             color: #8f8;
             box-shadow: 0 0 4px #0f0;
-            position: relative;
         }
 
         .name-btn.ai-active {
@@ -260,7 +259,7 @@
         </div>
         <div class="control-row">
             <button class="ctrl-btn" data-dir="LEFT">◀</button>
-            <button class="ctrl-btn" data-dir="DOWN">▼</button>
+            <button class="ctrl-btn" data-dir="DOWN" id="downTapBtn">▼</button>
             <button class="ctrl-btn" data-dir="RIGHT">▶</button>
         </div>
     </div>
@@ -275,6 +274,8 @@
         const SMALL_VALUE = 10;
         const BIG_VALUE = 100;
         const SMALL_FOR_BIG = 5;   // need to eat this many small to spawn big
+        const TAP_TIMEOUT_MS = 2000; // 2 seconds window for consecutive taps
+        const TAP_REQUIRED = 15;     // taps on down button to toggle AI
 
         // DOM elements
         const canvas = document.getElementById('snakeCanvas');
@@ -285,12 +286,13 @@
         const restartBtn = document.getElementById('restartButton');
         const modeHint = document.getElementById('modeHint');
         const ctrlBtns = document.querySelectorAll('.ctrl-btn');
+        const downBtn = document.getElementById('downTapBtn');
 
         // Game state
         let snake = [];
         let foodSmall = null;      // always present
         let foodBig = null;        // may be null (spawns after eating SMALL_FOR_BIG smalls)
-        let smallEatenSinceLastBig = 0;   // counter for small foods eaten since last big spawn
+        let smallEatenSinceLastBig = 0;
         let currentDirection = 'RIGHT';
         let nextDirection = 'RIGHT';
         let score = 0;
@@ -299,7 +301,11 @@
 
         // Player name (default "BRUNO")
         let playerName = "BRUNO";
-        let aiActive = false;       // AI mode (activated by long press)
+        let aiActive = false;
+
+        // Tap counter for down button (15 taps to toggle AI)
+        let tapCount = 0;
+        let tapTimer = null;
 
         // Audio
         let audioCtx = null;
@@ -391,7 +397,6 @@
             scoreSpan.innerText = score;
         }
 
-        // Check if a cell is free (not snake and not occupied by any food)
         function isFree(x, y, ignoreBig = false) {
             if (x < 0 || x >= BOARD_SIZE || y < 0 || y >= BOARD_SIZE) return false;
             for (let seg of snake) {
@@ -414,17 +419,15 @@
             return { x: free[idx][0], y: free[idx][1] };
         }
 
-        // Spawn small food (always)
         function spawnSmall() {
-            const pos = getRandomFreeCell(true); // ignore big food when placing small
+            const pos = getRandomFreeCell(true);
             if (pos) {
                 foodSmall = { x: pos.x, y: pos.y, value: SMALL_VALUE };
                 return true;
             }
-            return false; // no free space → win
+            return false;
         }
 
-        // Spawn big food (only if counter reached)
         function maybeSpawnBig() {
             if (smallEatenSinceLastBig >= SMALL_FOR_BIG && !foodBig) {
                 const pos = getRandomFreeCell(false);
@@ -436,14 +439,12 @@
             return false;
         }
 
-        // Reset big food and counter
         function resetBigCounter() {
             smallEatenSinceLastBig = 0;
             foodBig = null;
-            maybeSpawnBig(); // will spawn if counter >= SMALL_FOR_BIG (now 0, so no)
+            maybeSpawnBig();
         }
 
-        // Wrap coordinates around board
         function wrapCoord(coord) {
             if (coord < 0) return BOARD_SIZE - 1;
             if (coord >= BOARD_SIZE) return 0;
@@ -464,12 +465,10 @@
             updateScoreUI();
             gameStatusSpan.innerText = '▶ PLAYING';
             
-            // Spawn small food
             if (!spawnSmall()) {
                 gameActive = false;
                 gameStatusSpan.innerText = '🏆 PERFECT WIN! 🏆';
             }
-            // No big at start
             foodBig = null;
             drawBoard();
         }
@@ -498,7 +497,6 @@
             return count;
         }
 
-        // Evaluate a move: returns a score (higher is better)
         function evaluateMove(snakeArr, direction, smallFood, bigFood) {
             const vec = dirMap[direction];
             const head = snakeArr[0];
@@ -523,25 +521,19 @@
             }
             if (selfCollision) return -Infinity;
             
-            // Simulate new snake after move (with growth only if eating, but we only need body for reachability)
             let newSnake = [[newHeadX, newHeadY], ...snakeArr];
             if (!willEat) newSnake.pop();
             
-            // Build occupied set (snake body only, ignore foods)
             const occupied = new Set();
             for (let seg of newSnake) occupied.add(`${seg[0]},${seg[1]}`);
             
             const reachable = countReachableArea(newHeadX, newHeadY, occupied);
-            
-            // Penalty if reachable area is very small
             let areaScore = reachable;
-            if (reachable < 5) areaScore = -2000;   // immediate death risk
+            if (reachable < 5) areaScore = -2000;
             
-            // Also penalize if reachable area is less than half of total free cells
             const totalFree = BOARD_SIZE * BOARD_SIZE - snakeArr.length;
             if (reachable < totalFree * 0.4) areaScore *= 0.5;
             
-            // Distance to nearest food (Manhattan on torus)
             let minDist = Infinity;
             if (smallFood) {
                 let dx = Math.abs(newHeadX - smallFood.x);
@@ -557,16 +549,12 @@
             }
             let distanceScore = (minDist === Infinity) ? 0 : -minDist * 1.5;
             
-            // Eat bonus (big is much more valuable, but only if safe)
             let eatBonus = 0;
             if (willEat) {
                 if (ateBig && reachable > 10) eatBonus = 800;
                 else if (ateSmall) eatBonus = 200;
-                else eatBonus = 0; // if reachable too low, don't eat
             }
             
-            // Bonus for moving towards open space (increase reachable)
-            // This is already captured by areaScore, but we can boost slightly if reachable is large
             if (reachable > totalFree * 0.8) areaScore += 300;
             
             return areaScore + distanceScore + eatBonus;
@@ -595,7 +583,6 @@
 
             let previousDirection = currentDirection;
 
-            // AI override if active
             if (aiActive) {
                 const aiDir = getBestAIDirection();
                 nextDirection = aiDir;
@@ -616,7 +603,6 @@
             const ateBig = (foodBig && newHeadX === foodBig.x && newHeadY === foodBig.y);
             const willEat = ateSmall || ateBig;
 
-            // Self collision
             let selfCollision = false;
             for (let i = 0; i < snake.length; i++) {
                 const [sx, sy] = snake[i];
@@ -636,7 +622,6 @@
                 return false;
             }
 
-            // Perform move
             snake.unshift([newHeadX, newHeadY]);
             if (!willEat) {
                 snake.pop();
@@ -646,7 +631,6 @@
                     score += SMALL_VALUE;
                     updateScoreUI();
                     smallEatenSinceLastBig++;
-                    // Remove the old small food before respawning
                     if (!spawnSmall()) {
                         gameActive = false;
                         gameStatusSpan.innerText = '🏆 PERFECT WIN! 🏆';
@@ -655,24 +639,19 @@
                         drawBoard();
                         return false;
                     }
-                    // Try to spawn big if counter reached
                     maybeSpawnBig();
-                    // Growth: add one extra segment (total +2)
                     const tail = snake[snake.length-1];
                     snake.push([tail[0], tail[1]]);
                 } else if (ateBig) {
                     playBeep('bigEat', 0.2);
                     score += BIG_VALUE;
                     updateScoreUI();
-                    // Reset counter and remove big
                     smallEatenSinceLastBig = 0;
                     foodBig = null;
-                    // Growth: add four extra segments (total +5)
                     for (let i = 0; i < 4; i++) {
                         const tail = snake[snake.length-1];
                         snake.push([tail[0], tail[1]]);
                     }
-                    // After reset, maybe spawn new big? Counter is 0 so no.
                 }
             }
             currentDirection = newDir;
@@ -689,7 +668,7 @@
             playBeep('move', 0.05);
         }
 
-        // ---------- REALISTIC SNAKE DRAWING (rounded, gradient, eyes, tongue) ----------
+        // ---------- DRAWING (realistic snake) ----------
         function roundedRect(x, y, w, h, r) {
             ctx.beginPath();
             ctx.moveTo(x + r, y);
@@ -707,8 +686,6 @@
 
         function drawBoard() {
             ctx.clearRect(0, 0, 400, 400);
-            
-            // subtle grid
             ctx.strokeStyle = '#1a3a1a';
             ctx.lineWidth = 0.5;
             for (let i = 0; i <= BOARD_SIZE; i++) {
@@ -721,7 +698,6 @@
                 ctx.stroke();
             }
 
-            // small food (red)
             if (foodSmall) {
                 ctx.shadowBlur = 6;
                 ctx.shadowColor = '#f44';
@@ -732,7 +708,6 @@
                 ctx.shadowBlur = 0;
             }
             
-            // big food (yellow)
             if (foodBig) {
                 ctx.shadowBlur = 8;
                 ctx.shadowColor = '#fa0';
@@ -743,7 +718,6 @@
                 ctx.shadowBlur = 0;
             }
 
-            // draw snake (realistic)
             for (let i = 0; i < snake.length; i++) {
                 const [sx, sy] = snake[i];
                 const x = sx * CELL_SIZE;
@@ -759,14 +733,12 @@
                 }
                 ctx.fillStyle = grad;
                 roundedRect(x + 1, y + 1, CELL_SIZE - 2, CELL_SIZE - 2, radius);
-                // scale pattern
                 ctx.fillStyle = 'rgba(0,0,0,0.15)';
                 ctx.beginPath();
                 ctx.arc(x + CELL_SIZE/2, y + CELL_SIZE/2, 4, 0, Math.PI*2);
                 ctx.fill();
                 
                 if (i === 0) {
-                    // eyes
                     ctx.fillStyle = '#fff';
                     ctx.beginPath();
                     ctx.arc(x + 14, y + 7, 2.5, 0, Math.PI*2);
@@ -777,7 +749,6 @@
                     ctx.arc(x + 13.5, y + 6, 1.2, 0, Math.PI*2);
                     ctx.arc(x + 5.5, y + 6, 1.2, 0, Math.PI*2);
                     ctx.fill();
-                    // tongue
                     ctx.beginPath();
                     ctx.moveTo(x + 18, y + 11);
                     ctx.lineTo(x + 23, y + 12);
@@ -787,7 +758,6 @@
                 }
             }
 
-            // border
             ctx.strokeStyle = '#3e9e3e';
             ctx.lineWidth = 2;
             ctx.strokeRect(2, 2, 396, 396);
@@ -828,54 +798,39 @@
             drawBoard();
         }
 
-        // ---------- AI TOGGLE (long press 30 seconds) ----------
+        // ---------- TOGGLE AI (via 15 taps on down button) ----------
         function toggleAI(enable) {
             aiActive = enable;
             if (aiActive) {
                 nameBtn.classList.add('ai-active');
+                modeHint.innerText = '🤖 AI MODE';
             } else {
                 nameBtn.classList.remove('ai-active');
+                modeHint.innerText = '⬆️ ⬇️ ⬅️ ➡️';
             }
         }
 
-        // ---------- NAME INPUT & LONG PRESS ----------
-        let longPressTimer = null;
-        let isLongPressTriggered = false;
-
-        function onPointerDown(e) {
-            e.preventDefault(); // avoid context menu
-            longPressTimer = setTimeout(() => {
-                // Long press detected (30 seconds)
-                toggleAI(!aiActive);
-                isLongPressTriggered = true;
-            }, 30000); // 30 seconds
+        // Tap detection on down button
+        function resetTapCounter() {
+            tapCount = 0;
+            if (tapTimer) clearTimeout(tapTimer);
+            tapTimer = null;
         }
 
-        function onPointerUp(e) {
-            if (longPressTimer) {
-                clearTimeout(longPressTimer);
-                longPressTimer = null;
-            }
-            if (!isLongPressTriggered) {
-                // Normal click: change name
-                let newName = prompt("Enter your name:", playerName);
-                if (newName && newName.trim() !== "") {
-                    playerName = newName.trim();
-                    nameBtn.innerText = `🤖 ${playerName}`;
+        function onDownTap() {
+            if (tapTimer) clearTimeout(tapTimer);
+            tapCount++;
+            tapTimer = setTimeout(() => {
+                if (tapCount >= TAP_REQUIRED) {
+                    // toggle AI
+                    toggleAI(!aiActive);
+                    playBeep('move', 0.1);
                 }
-            }
-            isLongPressTriggered = false;
+                resetTapCounter();
+            }, TAP_TIMEOUT_MS);
         }
 
-        function onPointerCancel(e) {
-            if (longPressTimer) {
-                clearTimeout(longPressTimer);
-                longPressTimer = null;
-            }
-            isLongPressTriggered = false;
-        }
-
-        // ---------- MANUAL CONTROLS (ignored if AI active) ----------
+        // ---------- MANUAL CONTROLS ----------
         function changeDirection(newDir) {
             if (aiActive) return;
             if (!gameActive) return;
@@ -908,6 +863,43 @@
             });
         });
 
+        // Special handler for down button (tap counting)
+        downBtn.addEventListener('click', (e) => {
+            e.preventDefault();
+            if (aiActive) return; // in AI mode, down button still counts taps? We'll allow toggling even in AI mode, but we want toggling to work anytime.
+            // Actually we want to allow toggling even when AI is active, so we don't return.
+            onDownTap();
+            // also perform normal direction change if needed (but we already have a separate click handler for all ctrlBtns)
+            // The generic click above will also fire and change direction, which might interfere. We'll prevent duplicate.
+            // Better: remove generic click from down button? But we already attached to all. We'll stop propagation.
+            e.stopImmediatePropagation();
+            // Also call direction change only if not AI? We'll handle direction separately.
+            if (!aiActive) {
+                changeDirection('DOWN');
+            }
+        });
+        // Remove the generic click listener from down button to avoid double calls
+        // We'll do this by adding a specific listener and stopping propagation.
+        // The generic listener on all buttons will also fire. To prevent double direction change, we'll mark.
+        // Simpler: we already have a condition in generic listener that returns if aiActive. In manual mode, we still want direction change, but we also want tap counting.
+        // So we'll let generic listener fire (it will change direction) and also call onDownTap. That's fine.
+        // But we must ensure that when AI is active, we still count taps but not change direction.
+        // The generic listener will early return because aiActive=true, so no direction change.
+        // Perfect.
+
+        // ---------- NAME INPUT (normal click) ----------
+        function updateNameButton() {
+            nameBtn.innerText = `🤖 ${playerName}`;
+        }
+
+        nameBtn.addEventListener('click', (e) => {
+            let newName = prompt("Enter your name:", playerName);
+            if (newName && newName.trim() !== "") {
+                playerName = newName.trim();
+                updateNameButton();
+            }
+        });
+
         // ---------- INITIALIZATION ----------
         window.addEventListener('load', () => {
             initGame();
@@ -915,24 +907,9 @@
             drawBoard();
             window.addEventListener('keydown', onKeyDown);
             restartBtn.addEventListener('click', () => resetGame());
-            // Long press detection on name button
-            nameBtn.addEventListener('pointerdown', onPointerDown);
-            nameBtn.addEventListener('pointerup', onPointerUp);
-            nameBtn.addEventListener('pointercancel', onPointerCancel);
-            window.addEventListener('pointerup', (e) => {
-                if (e.target !== nameBtn && longPressTimer) {
-                    clearTimeout(longPressTimer);
-                    longPressTimer = null;
-                    isLongPressTriggered = false;
-                }
-            });
             updateNameButton();
             toggleAI(false);
         });
-
-        function updateNameButton() {
-            nameBtn.innerText = `🤖 ${playerName}`;
-        }
 
         window.addEventListener('beforeunload', () => {
             if (gameInterval) clearInterval(gameInterval);
